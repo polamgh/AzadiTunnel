@@ -9,6 +9,7 @@ enum AppGroupConstants {
     static let psiphonServerEntriesFileName = "psiphon-embedded-server-entries.txt"
     static let psiphonBootstrapInstalledKey = "psiphon_bootstrap_installed"
     static let psiphonBootstrapVersionKey = "psiphon_bootstrap_app_version"
+    static let psiphonBootstrapConfigHashKey = "psiphon_bootstrap_config_hash"
     static let psiphonUsesBundledConfigKey = "psiphon_uses_bundled_config"
     static let appSettingsKey = "app_settings_json"
     /// Ephemeral recovery overlay consumed by the app and packet extension. It
@@ -48,6 +49,15 @@ enum AppGroupConstants {
     /// User-visible Secure DNS warning when the optional DoH resolver fails closed.
     static let secureDNSWarningKey = "secure_dns_warning"
     static let secureDNSCloudflareValidationKey = "secure_dns_cloudflare_validation"
+
+    /// DNS-level Ad Blocker cache, packed hash index, and counters.
+    static let adBlockerListFileName = "adblocker-domains.txt"
+    static let adBlockerHashesFileName = "adblocker-hashes.bin"
+    static let adBlockerListUpdatedKey = "adblocker_list_updated_at"
+    static let adBlockerListCountKey = "adblocker_list_count"
+    static let adBlockerBlockedTotalKey = "adblocker_blocked_total"
+    static let adBlockerBlockedSessionKey = "adblocker_blocked_session"
+    static let adBlockerRevisionKey = "adblocker_revision"
 }
 
 enum SharedLogEvent: String, CaseIterable {
@@ -167,6 +177,13 @@ enum SharedLogEvent: String, CaseIterable {
     case bypassDomainResolved = "BYPASS_DOMAIN_RESOLVED"
     case bypassDomainFailed = "BYPASS_DOMAIN_FAILED"
     case bypassProxyDisabledForRoutes = "BYPASS_PROXY_DISABLED_FOR_ROUTES"
+    case adBlockerEnabled = "AD_BLOCKER_ENABLED"
+    case adBlockerDisabled = "AD_BLOCKER_DISABLED"
+    case adBlockerListFetchStarted = "AD_BLOCKER_LIST_FETCH_STARTED"
+    case adBlockerListFetchOk = "AD_BLOCKER_LIST_FETCH_OK"
+    case adBlockerListFetchFailed = "AD_BLOCKER_LIST_FETCH_FAILED"
+    case adBlockerListCacheUsed = "AD_BLOCKER_LIST_CACHE_USED"
+    case adBlockerReloaded = "AD_BLOCKER_RELOADED"
 }
 
 enum VPNStatusDisplay: String, Codable {

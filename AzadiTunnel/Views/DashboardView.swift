@@ -7,6 +7,8 @@ struct DashboardView: View {
     @ObservedObject private var vpn = VPNController.shared
     @State private var configReady = SharedSettingsStore.shared.hasActivePsiphonConfig
     @State private var showDisclosure = false
+    @State private var showOutsideIranDonation = false
+    @State private var checkingOriginForDonation = false
     @State private var durationText = "00:00:00"
     @State private var didRunConnectBootstrap = false
     @State private var sheetExpanded = false
@@ -90,10 +92,22 @@ struct DashboardView: View {
                     s.hasAcceptedVPNDisclosure = true
                     SharedSettingsStore.shared.updateAppSettings(s, logKey: "connection_disclaimer")
                     showDisclosure = false
-                    Task { await vpn.connect() }
+                    Task { await handleUserConnectRequest() }
                 },
                 onCancel: {
                     showDisclosure = false
+                }
+            )
+        }
+        .sheet(isPresented: $showOutsideIranDonation) {
+            OutsideIranDonationSheet(
+                onContinueConnect: {
+                    showOutsideIranDonation = false
+                    vpn.beginUserConnectFeedback()
+                    Task { await vpn.connect() }
+                },
+                onDismissOnly: {
+                    showOutsideIranDonation = false
                 }
             )
         }
@@ -406,9 +420,8 @@ struct DashboardView: View {
                         await vpn.disconnect()
                     }
                 } else {
-                    vpn.beginUserConnectFeedback()
                     Task {
-                        await vpn.connect()
+                        await handleUserConnectRequest()
                     }
                 }
             }
@@ -1130,6 +1143,42 @@ struct DashboardView: View {
             return
         }
         durationText = ByteCountFormatter.formatDuration(vpn.statistics.sessionDuration)
+    }
+
+    @MainActor
+    private func handleUserConnectRequest() async {
+        guard !checkingOriginForDonation else { return }
+        let isUITest = ProcessInfo.processInfo.arguments.contains("-UITestMode")
+
+        var originCode = TunnelStatisticsStore.load().originCountryCode
+        if (originCode ?? "").isEmpty, !isUITest {
+            checkingOriginForDonation = true
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    await OriginGeoLookup.shared.captureBeforeConnect()
+                }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                }
+                await group.next()
+                group.cancelAll()
+            }
+            checkingOriginForDonation = false
+            vpn.refreshStatistics()
+            originCode = TunnelStatisticsStore.load().originCountryCode
+        }
+
+        if OutsideIranDonationPolicy.shouldPrompt(
+            originCountryCode: originCode,
+            purchaseState: SupportStoreManager.shared.purchaseState,
+            isUITestMode: isUITest
+        ) {
+            showOutsideIranDonation = true
+            return
+        }
+
+        vpn.beginUserConnectFeedback()
+        await vpn.connect()
     }
 
     private func updateEgressRegion(_ code: String) {

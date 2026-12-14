@@ -70,10 +70,13 @@ struct BypassIranView: View {
                     settings.bypassIranIPsEnabled = newValue
                     persist("bypass_iran_enabled")
                     SharedLogger.shared.log(newValue ? .bypassIranEnabled : .bypassIranDisabled)
-                    if newValue {
-                        Task { await updateList(force: false, silent: true) }
+                    Task {
+                        if newValue {
+                            await updateList(force: false, silent: true)
+                        }
+                        await reconnectIfConnected()
+                        refresh()
                     }
-                    Task { await reconnectIfConnected() }
                 }
             ))
             .accessibilityIdentifier("bypassIranToggle")
@@ -293,10 +296,21 @@ struct BypassIranView: View {
         settings.bypassDomains = domainText
         persist("bypass_lists")
         presentToast(L10n.t(.bypassSavedToast))
-        if !BypassRoutes.tokenize(domainText).isEmpty {
-            _ = await BypassDomainResolver.resolveAndCache(domains: BypassRoutes.tokenize(domainText))
+
+        let wasConnected = vpn.status == .connected || vpn.status == .connecting
+        let domains = BypassRoutes.tokenize(domainText)
+        if wasConnected {
+            // Disconnect before resolving custom domains so Iranian hosts resolve via local ISP
+            // DNS rather than the foreign VPN exit server.
+            await vpn.disconnect()
+            try? await Task.sleep(nanoseconds: 800_000_000)
         }
-        await reconnectIfConnected()
+        if !domains.isEmpty {
+            _ = await BypassDomainResolver.resolveAndCache(domains: domains)
+        }
+        if wasConnected {
+            await vpn.connect()
+        }
         refresh()
     }
 

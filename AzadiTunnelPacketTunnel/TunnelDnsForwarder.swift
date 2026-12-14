@@ -28,6 +28,8 @@ enum TunnelDnsForwarder {
     static func stop() {
         requests.cancelAll()
         SecureDNSResolver.cancel()
+        DirectLocalDNSResolver.reset()
+        AdBlockerEngine.shared.flushStats()
     }
 
     static func handleIfDnsQuery(
@@ -36,7 +38,8 @@ enum TunnelDnsForwarder {
         packetFlow: NEPacketTunnelFlow,
         socksHost: String,
         socksPort: Int,
-        packetEngineCapabilities: PacketEngineCapabilities = .ipv4Only
+        packetEngineCapabilities: PacketEngineCapabilities = .ipv4Only,
+        fallbackToTunnel: (@Sendable () -> Void)? = nil
     ) -> Bool {
         guard isDNSDestination(packet) else { return false }
 
@@ -56,6 +59,89 @@ enum TunnelDnsForwarder {
                     protocolNumber: protocolNumber,
                     packetFlow: packetFlow
                 )
+            }
+            return true
+        }
+
+        if AdBlockerEngine.shared.shouldBlock(domain: question.name, settings: settings) {
+            if let nxdomain = SecureDNSWire.errorResponse(for: parsed.dnsPayload, rcode: 3) {
+                writeResponse(
+                    packet: parsed,
+                    dnsPayload: nxdomain,
+                    protocolNumber: protocolNumber,
+                    packetFlow: packetFlow
+                )
+            }
+            return true
+        }
+
+        if IranBypassDomains.shouldBypassDNS(domain: question.name, settings: settings) {
+            // Suppress AAAA (IPv6) for bypassed Iranian domains so dual-stack sites (e.g. mci.ir)
+            // connect over IPv4 and hit `ipv4.excludedRoutes` instead of leaking into IPv6 tunnel.
+            if question.type == 28 {
+                if let emptyAAAA = SecureDNSWire.errorResponse(for: parsed.dnsPayload, rcode: 0) {
+                    writeResponse(
+                        packet: parsed,
+                        dnsPayload: emptyAAAA,
+                        protocolNumber: protocolNumber,
+                        packetFlow: packetFlow
+                    )
+                }
+                return true
+            }
+
+            let requestID = UUID()
+            let task = Task { [settings] in
+                if let localResponse = await DirectLocalDNSResolver.resolve(wireQuery: parsed.dnsPayload) {
+                    guard !Task.isCancelled else { return }
+                    writeResponse(
+                        packet: parsed,
+                        dnsPayload: localResponse,
+                        protocolNumber: protocolNumber,
+                        packetFlow: packetFlow
+                    )
+                    return
+                }
+                guard !Task.isCancelled else { return }
+
+                // Direct Iranian DNS unreachable (e.g. outside Iran or port-53 restricted):
+                // cleanly fall back to normal tunnel DNS.
+                if secureDNSActive {
+                    do {
+                        let result = try await SecureDNSResolver.resolve(
+                            wireQuery: parsed.dnsPayload,
+                            settings: settings,
+                            socksHost: socksHost,
+                            socksPort: socksPort
+                        )
+                        try Task.checkCancellation()
+                        writeResponse(
+                            packet: parsed,
+                            dnsPayload: result.payload,
+                            protocolNumber: protocolNumber,
+                            packetFlow: packetFlow
+                        )
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        guard let servfail = SecureDNSWire.errorResponse(for: parsed.dnsPayload, rcode: 2) else {
+                            return
+                        }
+                        writeResponse(
+                            packet: parsed,
+                            dnsPayload: servfail,
+                            protocolNumber: protocolNumber,
+                            packetFlow: packetFlow
+                        )
+                    }
+                } else {
+                    fallbackToTunnel?()
+                }
+            }
+            requests.insert(task, id: requestID)
+            Task {
+                _ = await task.value
+                requests.remove(id: requestID)
             }
             return true
         }

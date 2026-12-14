@@ -16,7 +16,7 @@ log "REPO_ROOT=${REPO_ROOT}"
 GO_INSTALL_ROOT="${HOME}/.xcode-cloud/go"
 GO_ROOT="${GO_INSTALL_ROOT}/go"
 # Must match MobileLibrary/iOS/build-psiphon-framework.sh GO_VERSION_REQUIRED.
-GO_VERSION_REQUIRED="1.26.3"
+GO_VERSION_REQUIRED="1.26.8"
 
 install_go_required() {
   if command -v go >/dev/null 2>&1; then

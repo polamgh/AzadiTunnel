@@ -523,6 +523,39 @@ final class AppLanguageController: ObservableObject {
         case secureDnsProxyOnlyNote
         case secureDnsBlockedWarning
         case secureDnsTestHint
+        case adBlockerRowTitle
+        case adBlockerRowSubtitleOn
+        case adBlockerRowSubtitleOff
+        case adBlockerNavTitle
+        case adBlockerEnableTitle
+        case adBlockerEnableDescription
+        case adBlockerTrackersTitle
+        case adBlockerTrackersDescription
+        case adBlockerStatusSection
+        case adBlockerBlockedSession
+        case adBlockerBlockedTotal
+        case adBlockerRuleCount
+        case adBlockerListUpdated
+        case adBlockerListSourceBundled
+        case adBlockerUpdateListNow
+        case adBlockerUpdating
+        case adBlockerListUpdatedToast
+        case adBlockerListFailedToast
+        case adBlockerResetCounter
+        case adBlockerCounterResetToast
+        case adBlockerAllowlistSection
+        case adBlockerAllowlistHint
+        case adBlockerCustomBlockSection
+        case adBlockerCustomBlockHint
+        case adBlockerSaveApply
+        case adBlockerSavedToast
+        case adBlockerLiveApplyNote
+        case adBlockerLimitationNote
+        case outsideIranDonateTitle
+        case outsideIranDonateBody
+        case outsideIranDonateFreeNote
+        case outsideIranDonateButton
+        case outsideIranDonateContinueButton
     }
 
     private static var extraEn: [L10nKey: String] = [:]

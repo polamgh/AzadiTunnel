@@ -42,7 +42,19 @@ final class SharedSettingsStore {
     /// Settings currently in force for the tunnel process. UI and diagnostics
     /// that describe the user's preference should continue to use `appSettings`.
     var effectiveAppSettings: AppSettings {
-        recoveryTrialSettings ?? appSettings
+        let live = appSettings
+        guard var overlay = recoveryTrialSettings else { return live }
+        // Recovery overlays only override transport/protocol trial choices; live Ad Blocker and
+        // Bypass Iran preferences must always reflect the user's current settings.
+        overlay.adBlockerEnabled = live.adBlockerEnabled
+        overlay.adBlockerBlockTrackers = live.adBlockerBlockTrackers
+        overlay.adBlockerAllowlist = live.adBlockerAllowlist
+        overlay.adBlockerCustomBlocklist = live.adBlockerCustomBlocklist
+        overlay.bypassIranIPsEnabled = live.bypassIranIPsEnabled
+        overlay.bypassCustomRoutes = live.bypassCustomRoutes
+        overlay.bypassDomains = live.bypassDomains
+        overlay.bypassStrictModeEnabled = live.bypassStrictModeEnabled
+        return overlay
     }
 
     /// Settings overlay used inside the packet tunnel (messaging compatibility mode).
@@ -381,6 +393,86 @@ final class SharedSettingsStore {
     var bypassRoutesAppliedCount: Int {
         get { defaults?.integer(forKey: AppGroupConstants.bypassRoutesAppliedCountKey) ?? 0 }
         set { defaults?.set(newValue, forKey: AppGroupConstants.bypassRoutesAppliedCountKey) }
+    }
+
+    // MARK: - Ad Blocker cache & counters
+
+    private var adBlockerHashesFileURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName)?
+            .appendingPathComponent(AppGroupConstants.adBlockerHashesFileName)
+    }
+
+    /// Persists a freshly fetched Ad Blocker list as a packed sorted UInt64 FNV-1a hash table
+    /// (~8 bytes/domain) so the packet-tunnel extension can load 60k+ domains under 1 MB RAM.
+    func storeAdBlockerDomains(_ domains: [String]) {
+        guard let hashURL = adBlockerHashesFileURL else { return }
+        let packed = AdBlockerEngine.encodeHashTable(domains: domains)
+        try? packed.write(to: hashURL, options: .atomic)
+        let uniqueCount = packed.count / MemoryLayout<UInt64>.size
+        defaults?.set(uniqueCount, forKey: AppGroupConstants.adBlockerListCountKey)
+        defaults?.set(Date().timeIntervalSince1970, forKey: AppGroupConstants.adBlockerListUpdatedKey)
+        bumpAdBlockerRevision()
+    }
+
+    func loadAdBlockerHashes() -> [UInt64] {
+        guard let hashURL = adBlockerHashesFileURL,
+              let data = try? Data(contentsOf: hashURL) else {
+            return []
+        }
+        return AdBlockerEngine.decodeHashTable(data)
+    }
+
+    var adBlockerListCount: Int {
+        defaults?.integer(forKey: AppGroupConstants.adBlockerListCountKey) ?? 0
+    }
+
+    var adBlockerListIsBundledFallback: Bool {
+        adBlockerListCount <= 0
+    }
+
+    var effectiveAdBlockerListCount: Int {
+        let cached = adBlockerListCount
+        return cached > 0 ? cached + BundledAdBlockDomains.totalBuiltInCount : BundledAdBlockDomains.totalBuiltInCount
+    }
+
+    var adBlockerListUpdatedAt: Date? {
+        guard let ts = defaults?.object(forKey: AppGroupConstants.adBlockerListUpdatedKey) as? Double,
+              ts > 0 else { return nil }
+        return Date(timeIntervalSince1970: ts)
+    }
+
+    var adBlockerBlockedTotal: Int {
+        defaults?.integer(forKey: AppGroupConstants.adBlockerBlockedTotalKey) ?? 0
+    }
+
+    var adBlockerBlockedSession: Int {
+        defaults?.integer(forKey: AppGroupConstants.adBlockerBlockedSessionKey) ?? 0
+    }
+
+    func incrementAdBlockerBlockedCount(by delta: Int) {
+        guard delta > 0, let defaults else { return }
+        let total = defaults.integer(forKey: AppGroupConstants.adBlockerBlockedTotalKey) + delta
+        let session = defaults.integer(forKey: AppGroupConstants.adBlockerBlockedSessionKey) + delta
+        defaults.set(total, forKey: AppGroupConstants.adBlockerBlockedTotalKey)
+        defaults.set(session, forKey: AppGroupConstants.adBlockerBlockedSessionKey)
+    }
+
+    func resetAdBlockerSessionBlockedCount() {
+        defaults?.set(0, forKey: AppGroupConstants.adBlockerBlockedSessionKey)
+    }
+
+    func resetAdBlockerTotalBlockedCount() {
+        defaults?.set(0, forKey: AppGroupConstants.adBlockerBlockedTotalKey)
+        defaults?.set(0, forKey: AppGroupConstants.adBlockerBlockedSessionKey)
+    }
+
+    var adBlockerRevision: Int {
+        defaults?.integer(forKey: AppGroupConstants.adBlockerRevisionKey) ?? 0
+    }
+
+    func bumpAdBlockerRevision() {
+        let next = adBlockerRevision + 1
+        defaults?.set(next, forKey: AppGroupConstants.adBlockerRevisionKey)
     }
 
     /// Shown in Secure DNS settings when an encrypted resolver fails and DNS is fail-closed.

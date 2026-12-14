@@ -64,7 +64,7 @@ export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/go/bin:${PA
 which go >/dev/null
 export GOROOT="$(go env GOROOT)"
 export PATH="${GOROOT}/bin:${PATH}"
-GO_VERSION_REQUIRED="1.26.3"
+GO_VERSION_REQUIRED="1.26.8"
 GO_VERSION="$(go version | sed -E -n 's/.*go([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')"
 if [[ "${GO_VERSION}" != "${GO_VERSION_REQUIRED}" ]]; then
   echo "Go ${GO_VERSION_REQUIRED} required (GOROOT=${GOROOT}); got ${GO_VERSION:-unknown}"

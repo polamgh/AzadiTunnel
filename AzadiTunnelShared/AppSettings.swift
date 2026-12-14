@@ -94,6 +94,15 @@ struct AppSettings: Codable, Equatable {
     /// Applied when ``messagingAppsCompatibilityModeEnabled`` is on (default 1280).
     var messagingAppsTunnelMTU: MessagingTunnelMTU = .compat1280
 
+    /// DNS-level Ad Blocker (blocks ad & optional tracker domains inside the packet tunnel).
+    var adBlockerEnabled: Bool = false
+    /// When ``adBlockerEnabled`` is on, also block analytics and tracking domains.
+    var adBlockerBlockTrackers: Bool = true
+    /// User-supplied domains excluded from blocking (newline or comma separated).
+    var adBlockerAllowlist: String = ""
+    /// User-supplied extra domains to block (newline or comma separated).
+    var adBlockerCustomBlocklist: String = ""
+
     enum ConduitMode: String, Codable, CaseIterable, Identifiable {
         case auto
         case shiroCommunity = "shirokhorshid"
@@ -173,5 +182,69 @@ struct AppSettings: Codable, Equatable {
         // Factory reset already uses the optional-default (Off); skip the one-shot migration.
         fresh.hasMigratedSecureDNSOptionalDefault = true
         return fresh
+    }
+}
+
+extension AppSettings {
+    /// Upgrade-safe decoder: missing keys fall back to default property values so adding new
+    /// settings never wipes an existing install's persisted preferences.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        egressRegion = try c.decodeIfPresent(String.self, forKey: .egressRegion) ?? egressRegion
+        upstreamProxyEnabled = try c.decodeIfPresent(Bool.self, forKey: .upstreamProxyEnabled) ?? upstreamProxyEnabled
+        upstreamProxyHost = try c.decodeIfPresent(String.self, forKey: .upstreamProxyHost) ?? upstreamProxyHost
+        upstreamProxyPort = try c.decodeIfPresent(Int.self, forKey: .upstreamProxyPort) ?? upstreamProxyPort
+        upstreamProxyUseSystem = try c.decodeIfPresent(Bool.self, forKey: .upstreamProxyUseSystem) ?? upstreamProxyUseSystem
+        upstreamProxyUsername = try c.decodeIfPresent(String.self, forKey: .upstreamProxyUsername) ?? upstreamProxyUsername
+        upstreamProxyPassword = try c.decodeIfPresent(String.self, forKey: .upstreamProxyPassword) ?? upstreamProxyPassword
+        protocolSelection = try c.decodeIfPresent(ProtocolSelection.self, forKey: .protocolSelection) ?? protocolSelection
+        conduitMode = try c.decodeIfPresent(ConduitMode.self, forKey: .conduitMode) ?? conduitMode
+        conduitFallbackToPublic = try c.decodeIfPresent(Bool.self, forKey: .conduitFallbackToPublic) ?? conduitFallbackToPublic
+        conduitTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .conduitTimeoutSeconds) ?? conduitTimeoutSeconds
+        rejectCensoredCountryProxies = try c.decodeIfPresent(Bool.self, forKey: .rejectCensoredCountryProxies) ?? rejectCensoredCountryProxies
+        cdnFrontingCustomIpList = try c.decodeIfPresent(String.self, forKey: .cdnFrontingCustomIpList) ?? cdnFrontingCustomIpList
+        cdnFrontingCustomSni = try c.decodeIfPresent(String.self, forKey: .cdnFrontingCustomSni) ?? cdnFrontingCustomSni
+        cdnFrontingUseBuiltInScan = try c.decodeIfPresent(Bool.self, forKey: .cdnFrontingUseBuiltInScan) ?? cdnFrontingUseBuiltInScan
+        cdnFrontingAttemptStrategy = try c.decodeIfPresent(CDNFrontingAttemptStrategy.self, forKey: .cdnFrontingAttemptStrategy) ?? cdnFrontingAttemptStrategy
+        beastModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .beastModeEnabled) ?? beastModeEnabled
+        smartFallbackChainEnabled = try c.decodeIfPresent(Bool.self, forKey: .smartFallbackChainEnabled) ?? smartFallbackChainEnabled
+        autoRetryOnNoInternet = try c.decodeIfPresent(Bool.self, forKey: .autoRetryOnNoInternet) ?? autoRetryOnNoInternet
+        fallbackTimeoutCDN = try c.decodeIfPresent(TimeInterval.self, forKey: .fallbackTimeoutCDN) ?? fallbackTimeoutCDN
+        fallbackTimeoutAutoBeast = try c.decodeIfPresent(TimeInterval.self, forKey: .fallbackTimeoutAutoBeast) ?? fallbackTimeoutAutoBeast
+        fallbackTimeoutDirect = try c.decodeIfPresent(TimeInterval.self, forKey: .fallbackTimeoutDirect) ?? fallbackTimeoutDirect
+        disableTimeouts = try c.decodeIfPresent(Bool.self, forKey: .disableTimeouts) ?? disableTimeouts
+        autoReconnect = try c.decodeIfPresent(Bool.self, forKey: .autoReconnect) ?? autoReconnect
+        connectOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .connectOnLaunch) ?? connectOnLaunch
+        vpnOnDemandEnabled = try c.decodeIfPresent(Bool.self, forKey: .vpnOnDemandEnabled) ?? vpnOnDemandEnabled
+        vpnOnDemandMode = try c.decodeIfPresent(VPNOnDemandMode.self, forKey: .vpnOnDemandMode) ?? vpnOnDemandMode
+        preferredLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .preferredLanguage) ?? preferredLanguage
+        hasAcceptedVPNDisclosure = try c.decodeIfPresent(Bool.self, forKey: .hasAcceptedVPNDisclosure) ?? hasAcceptedVPNDisclosure
+        hasAcceptedConnectionDisclaimer = try c.decodeIfPresent(Bool.self, forKey: .hasAcceptedConnectionDisclaimer) ?? hasAcceptedConnectionDisclaimer
+        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? hasCompletedOnboarding
+        hasChosenLanguage = try c.decodeIfPresent(Bool.self, forKey: .hasChosenLanguage) ?? hasChosenLanguage
+        proxyOnlyModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .proxyOnlyModeEnabled) ?? proxyOnlyModeEnabled
+        shareProxyOnLocalNetworkEnabled = try c.decodeIfPresent(Bool.self, forKey: .shareProxyOnLocalNetworkEnabled) ?? shareProxyOnLocalNetworkEnabled
+        lanHttpProxyPort = try c.decodeIfPresent(Int.self, forKey: .lanHttpProxyPort) ?? lanHttpProxyPort
+        lanSocksProxyPort = try c.decodeIfPresent(Int.self, forKey: .lanSocksProxyPort) ?? lanSocksProxyPort
+        lanProxyAuthEnabled = try c.decodeIfPresent(Bool.self, forKey: .lanProxyAuthEnabled) ?? lanProxyAuthEnabled
+        lanProxyUsername = try c.decodeIfPresent(String.self, forKey: .lanProxyUsername) ?? lanProxyUsername
+        lanProxyPassword = try c.decodeIfPresent(String.self, forKey: .lanProxyPassword) ?? lanProxyPassword
+        bypassIranIPsEnabled = try c.decodeIfPresent(Bool.self, forKey: .bypassIranIPsEnabled) ?? bypassIranIPsEnabled
+        bypassCustomRoutes = try c.decodeIfPresent(String.self, forKey: .bypassCustomRoutes) ?? bypassCustomRoutes
+        bypassDomains = try c.decodeIfPresent(String.self, forKey: .bypassDomains) ?? bypassDomains
+        bypassStrictModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .bypassStrictModeEnabled) ?? bypassStrictModeEnabled
+        secureDNSMode = try c.decodeIfPresent(SecureDNSMode.self, forKey: .secureDNSMode) ?? secureDNSMode
+        secureDNSProvider = try c.decodeIfPresent(SecureDNSProvider.self, forKey: .secureDNSProvider) ?? secureDNSProvider
+        customDoHURL = try c.decodeIfPresent(String.self, forKey: .customDoHURL) ?? customDoHURL
+        customDoTHost = try c.decodeIfPresent(String.self, forKey: .customDoTHost) ?? customDoTHost
+        blockCleartextDNS = try c.decodeIfPresent(Bool.self, forKey: .blockCleartextDNS) ?? blockCleartextDNS
+        hasMigratedSecureDNSOptionalDefault = try c.decodeIfPresent(Bool.self, forKey: .hasMigratedSecureDNSOptionalDefault) ?? hasMigratedSecureDNSOptionalDefault
+        messagingAppsCompatibilityModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .messagingAppsCompatibilityModeEnabled) ?? messagingAppsCompatibilityModeEnabled
+        messagingAppsTunnelMTU = try c.decodeIfPresent(MessagingTunnelMTU.self, forKey: .messagingAppsTunnelMTU) ?? messagingAppsTunnelMTU
+        adBlockerEnabled = try c.decodeIfPresent(Bool.self, forKey: .adBlockerEnabled) ?? adBlockerEnabled
+        adBlockerBlockTrackers = try c.decodeIfPresent(Bool.self, forKey: .adBlockerBlockTrackers) ?? adBlockerBlockTrackers
+        adBlockerAllowlist = try c.decodeIfPresent(String.self, forKey: .adBlockerAllowlist) ?? adBlockerAllowlist
+        adBlockerCustomBlocklist = try c.decodeIfPresent(String.self, forKey: .adBlockerCustomBlocklist) ?? adBlockerCustomBlocklist
     }
 }

@@ -59,6 +59,10 @@ enum SecureDNSResolver {
             await limiter.cancelQueued()
             await cache.removeAll()
         }
+
+        func clearCache() async {
+            await cache.removeAll()
+        }
     }
 
     private static let state = ResolutionState()
@@ -66,6 +70,11 @@ enum SecureDNSResolver {
     /// Cancels outstanding DoH work and clears the extension-local cache on tunnel teardown.
     static func cancel() {
         Task { await state.cancelAll() }
+    }
+
+    /// Clears the extension-local DNS cache without cancelling active queries (e.g. Ad Blocker reload).
+    static func clearCache() {
+        Task { await state.clearCache() }
     }
 
     static func resolve(

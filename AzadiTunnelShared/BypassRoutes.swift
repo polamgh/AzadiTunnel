@@ -93,6 +93,64 @@ enum BypassRoutes {
         return (addr & mask) == (network & mask)
     }
 
+    /// Exact, lossless CIDR aggregation: merges overlapping and adjacent IPv4 blocks into the
+    /// minimal equivalent set of `BypassRoute`s to reduce iOS `NEIPv4Settings.excludedRoutes` load.
+    static func aggregate(_ routes: [BypassRoute]) -> [BypassRoute] {
+        guard routes.count > 1 else { return routes }
+
+        var intervals: [(start: UInt64, end: UInt64)] = []
+        intervals.reserveCapacity(routes.count)
+        for route in routes {
+            guard let octets = ipv4Octets(route.address) else { continue }
+            let start = UInt64(octets[0]) << 24 | UInt64(octets[1]) << 16 | UInt64(octets[2]) << 8 | UInt64(octets[3])
+            let hostBits = 32 - route.prefix
+            let size: UInt64 = UInt64(1) << UInt64(hostBits)
+            let end = start + size - 1
+            intervals.append((start: start, end: end))
+        }
+        guard !intervals.isEmpty else { return [] }
+
+        intervals.sort { $0.start < $1.start || ($0.start == $1.start && $0.end > $1.end) }
+
+        var merged: [(start: UInt64, end: UInt64)] = []
+        merged.reserveCapacity(intervals.count)
+        for interval in intervals {
+            if let last = merged.last, interval.start <= last.end + 1 {
+                if interval.end > last.end {
+                    merged[merged.count - 1].end = interval.end
+                }
+            } else {
+                merged.append(interval)
+            }
+        }
+
+        var output: [BypassRoute] = []
+        output.reserveCapacity(merged.count)
+        for range in merged {
+            var current = range.start
+            let end = range.end
+            while current <= end {
+                let remaining = end - current + 1
+                // Maximum power-of-two size allowed by alignment of `current`.
+                let alignBits = current == 0 ? 32 : current.trailingZeroBitCount
+                // Maximum power-of-two size that fits in `remaining`.
+                let remBits = 63 - remaining.leadingZeroBitCount
+                let blockBits = min(alignBits, remBits, 32)
+                let prefix = 32 - blockBits
+                let maskValue: UInt32 = prefix == 0 ? 0 : ~UInt32(0) << (32 - prefix)
+                output.append(BypassRoute(
+                    address: dotted(UInt32(current)),
+                    mask: dotted(maskValue),
+                    prefix: prefix
+                ))
+                let step = UInt64(1) << UInt64(blockBits)
+                if current > UInt64(UInt32.max) - step + 1 { break }
+                current += step
+            }
+        }
+        return output
+    }
+
     private static func dotted(_ value: UInt32) -> String {
         "\((value >> 24) & 0xFF).\((value >> 16) & 0xFF).\((value >> 8) & 0xFF).\(value & 0xFF)"
     }

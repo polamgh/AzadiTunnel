@@ -341,6 +341,17 @@ struct SettingsView: View {
     private var networkToolsSection: some View {
         Section {
             NavigationLink {
+                AdBlockerView()
+            } label: {
+                SettingsRowLabel(
+                    icon: settings.adBlockerEnabled ? "checkmark.shield.fill" : "shield.slash.fill",
+                    tint: settings.adBlockerEnabled ? AppTheme.iranGreen : .pink,
+                    title: L10n.t(.adBlockerRowTitle),
+                    subtitle: L10n.t(settings.adBlockerEnabled ? .adBlockerRowSubtitleOn : .adBlockerRowSubtitleOff)
+                )
+            }
+            .accessibilityIdentifier("adBlockerRow")
+            NavigationLink {
                 ShareProxyView()
             } label: {
                 SettingsRowLabel(

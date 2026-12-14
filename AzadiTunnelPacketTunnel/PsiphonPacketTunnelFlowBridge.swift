@@ -82,6 +82,16 @@ final class PsiphonPacketTunnelFlowBridge: PsiphonPacketTunnelIO, @unchecked Sen
         fail(error)
     }
 
+    /// Re-enqueues a raw IP packet into the tunnel queue (e.g. when direct local DNS for a
+    /// bypassed domain times out and falls back to Psiphon transparent DNS).
+    func reinjectPacket(_ packet: Data) {
+        stateLock.lock()
+        let active = !packetQueue.isClosed
+        stateLock.unlock()
+        guard active else { return }
+        _ = packetQueue.enqueue(packet)
+    }
+
     func close() {
         stateLock.lock()
         started = false

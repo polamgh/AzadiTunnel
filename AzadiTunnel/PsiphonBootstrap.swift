@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Installs bundled Psiphon config + embedded server entries into App Group (first launch / app update).
@@ -9,7 +10,9 @@ enum PsiphonBootstrap {
 
     @discardableResult
     static func installBundledConfigIfNeeded(force: Bool = false) -> Bool {
-        migrateBundledConfigIfAppUpdated()
+        let mergedBundled = loadMergedBundledConfigJSON()
+        let currentHash = mergedBundled.text.map(configDigest)
+        migrateBundledConfigIfAppUpdated(currentConfigHash: currentHash)
 
         if force {
             SharedSettingsStore.shared.psiphonBootstrapInstalled = false
@@ -21,7 +24,7 @@ enum PsiphonBootstrap {
             return true
         }
 
-        let (configText, configSource) = loadMergedBundledConfigJSON()
+        let (configText, configSource) = mergedBundled
         guard let configText else {
             SharedLogger.shared.log(.psiphonConfigFound, detail: "found=false")
             return false
@@ -46,7 +49,7 @@ enum PsiphonBootstrap {
                     embeddedLines: SharedSettingsStore.shared.psiphonServerEntriesLineCount
                 )
             }
-            recordBootstrapVersion()
+            recordBootstrapVersion(configHash: currentHash)
             SharedLogger.shared.log(.psiphonBundledConfigInstalled, detail: "entries=\(entriesSource)")
             if SharedSettingsStore.shared.psiphonServerEntriesLineCount > 0 {
                 SharedLogger.shared.log(
@@ -63,25 +66,37 @@ enum PsiphonBootstrap {
         }
     }
 
-    /// Refresh bundled JSON on app version bump when user still uses bundled config (not custom import).
-    private static func migrateBundledConfigIfAppUpdated() {
+    /// Refresh bundled JSON on app version bump or bundled/local config update when user uses bundled config.
+    private static func migrateBundledConfigIfAppUpdated(currentConfigHash: String?) {
         let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
         let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
         let previous = defaults?.string(forKey: AppGroupConstants.psiphonBootstrapVersionKey)
+        let previousHash = defaults?.string(forKey: AppGroupConstants.psiphonBootstrapConfigHashKey)
 
-        guard previous != current else { return }
-        defaults?.set(current, forKey: AppGroupConstants.psiphonBootstrapVersionKey)
+        let versionChanged = previous != current
+        let hashChanged = currentConfigHash != nil && previousHash != currentConfigHash
+        guard versionChanged || hashChanged else { return }
 
         guard SharedSettingsStore.shared.usesBundledConfig else { return }
-        SharedLogger.shared.logRaw("PSIPHON_BOOTSTRAP_MIGRATE", detail: "from=\(previous ?? "none") to=\(current)")
+        SharedLogger.shared.logRaw(
+            "PSIPHON_BOOTSTRAP_MIGRATE",
+            detail: "from=\(previous ?? "none") to=\(current) config_changed=\(hashChanged)"
+        )
         SharedSettingsStore.shared.psiphonBootstrapInstalled = false
-        _ = installBundledConfigIfNeeded()
     }
 
-    private static func recordBootstrapVersion() {
+    private static func recordBootstrapVersion(configHash: String?) {
         let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        UserDefaults(suiteName: AppGroupConstants.suiteName)?
-            .set(current, forKey: AppGroupConstants.psiphonBootstrapVersionKey)
+        let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
+        defaults?.set(current, forKey: AppGroupConstants.psiphonBootstrapVersionKey)
+        if let configHash {
+            defaults?.set(configHash, forKey: AppGroupConstants.psiphonBootstrapConfigHashKey)
+        }
+    }
+
+    private static func configDigest(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     static var setupHintForUser: String {

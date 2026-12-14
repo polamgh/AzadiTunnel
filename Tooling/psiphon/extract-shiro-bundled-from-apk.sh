@@ -6,8 +6,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUNDLED="${ROOT}/AzadiTunnel/Resources/Bundled"
 CACHE="${ROOT}/Tooling/psiphon/build/shiro-apk"
-RELEASE_TAG="${SHIRO_APK_RELEASE:-v2026.05.24-a3b91cf}"
-APK_NAME="${SHIRO_APK_NAME:-ShirOKhorshid-2026.05.24.apk}"
+RELEASE_TAG="${SHIRO_APK_RELEASE:-v2026.10.14-2c71930}"
+APK_NAME="${SHIRO_APK_NAME:-ShirOKhorshid-2026.10.14.apk}"
 APK_URL="https://github.com/shirokhorshid/shirokhorshid-android/releases/download/${RELEASE_TAG}/${APK_NAME}"
 
 mkdir -p "$CACHE" "$BUNDLED"
@@ -20,10 +20,10 @@ fi
 
 export APK_PATH BUNDLED ROOT="${ROOT}"
 python3 <<'PY'
-import base64
 import json
 import os
 import re
+import struct
 import zipfile
 from pathlib import Path
 
@@ -31,29 +31,99 @@ apk = Path(os.environ["APK_PATH"])
 bundled = Path(os.environ["BUNDLED"])
 dex = zipfile.ZipFile(apk).read("classes.dex")
 
-propagation_candidates = []
-sponsor_candidates = []
-for token in (b"07D1ACD69B3AC7A2", b"EE0B7486ACAE75AA"):
-    if token in dex:
-        (propagation_candidates if token.startswith(b"07") else sponsor_candidates).append(
-            token.decode()
+
+def read_uleb128(data: bytes, pos: int) -> tuple[int, int]:
+    result, shift = 0, 0
+    while True:
+        b = data[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            break
+        shift += 7
+    return result, pos
+
+
+def parse_dex_strings(data: bytes) -> list[str]:
+    str_sz, str_off = struct.unpack_from("<II", data, 56)
+    out: list[str] = []
+    for i in range(str_sz):
+        off = struct.unpack_from("<I", data, str_off + i * 4)[0]
+        _, pos = read_uleb128(data, off)
+        end = data.index(b"\x00", pos)
+        out.append(data[pos:end].decode("utf-8", errors="replace"))
+    return out
+
+
+strings = parse_dex_strings(dex)
+str_to_idx = {s: i for i, s in enumerate(strings)}
+data_sz, data_off = struct.unpack_from("<II", dex, 104)
+
+
+def nearby_const_strings(key: str, window_before: int = 16, window_after: int = 24) -> list[tuple[int, str]]:
+    idx = str_to_idx.get(key)
+    if idx is None:
+        return []
+    hits: list[tuple[int, str]] = []
+    for pos in range(data_off, data_off + data_sz - 4, 2):
+        if dex[pos] == 0x1A and struct.unpack_from("<H", dex, pos + 2)[0] == idx:
+            for p2 in range(max(data_off, pos - window_before), min(data_off + data_sz - 4, pos + window_after), 2):
+                if p2 == pos:
+                    continue
+                if dex[p2] == 0x1A:
+                    si2 = struct.unpack_from("<H", dex, p2 + 2)[0]
+                    if si2 < len(strings):
+                        hits.append((p2 - pos, strings[si2]))
+    return hits
+
+
+def pick_after(key: str, predicate) -> str:
+    candidates = [
+        (delta, val)
+        for delta, val in nearby_const_strings(key, window_before=0, window_after=24)
+        if delta > 0 and predicate(val)
+    ]
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1] if candidates else ""
+
+
+def pick_near(key: str, predicate) -> str:
+    candidates = [
+        (abs(delta), val)
+        for delta, val in nearby_const_strings(key, window_before=16, window_after=24)
+        if predicate(val)
+    ]
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1] if candidates else ""
+
+
+is_hex16 = lambda s: bool(re.fullmatch(r"[0-9A-F]{16}", s))
+is_b64_32b = lambda s: bool(re.fullmatch(r"[A-Za-z0-9+/]{43}=?", s))
+is_rsa_pub = lambda s: s.startswith("MII") and len(s) >= 200
+is_digits = lambda s: bool(re.fullmatch(r"[0-9]{1,6}", s))
+
+propagation_id = pick_after("PropagationChannelId", is_hex16) or pick_after("PROPAGATION_CHANNEL_ID", is_hex16)
+all_hex16 = sorted(set(s for s in strings if is_hex16(s)))
+sponsor_id = pick_after("SponsorId", is_hex16)
+if not sponsor_id:
+    # SponsorId is non-final in EmbeddedValues; initialized alongside homepage/FAQ URLs.
+    sponsor_candidates = [
+        s for s in all_hex16
+        if s != propagation_id and any(
+            "psiphon" in v.lower()
+            for _, v in nearby_const_strings(s, window_before=24, window_after=32)
         )
+    ]
+    if sponsor_candidates:
+        sponsor_id = sponsor_candidates[0]
 
-# Fallback: any 16-char hex near PROPAGATION_CHANNEL_ID / SPONSOR_ID string table markers
-hex16 = sorted(set(m.decode() for m in re.findall(rb"[0-9A-F]{16}", dex)))
-if not propagation_candidates:
-    propagation_candidates = [h for h in hex16 if h.startswith("07D1")]
-if not sponsor_candidates:
-    sponsor_candidates = [h for h in hex16 if h.startswith("EE0B")]
-
-if not propagation_candidates or not sponsor_candidates:
+if not propagation_id or not sponsor_id:
     raise SystemExit(
         "Could not find PropagationChannelId / SponsorId in APK dex. "
         "Update extract-shiro-bundled-from-apk.sh or set SHIRO_APK_* env vars."
     )
 
-propagation_id = propagation_candidates[0]
-sponsor_id = sponsor_candidates[0]
+client_version = pick_after("ClientVersion", is_digits) or "453"
 
 hex_entries = re.findall(rb"3020302030203020[0-9a-fA-F]{400,}", dex)
 seen: set[bytes] = set()
@@ -62,7 +132,6 @@ for raw_hex in hex_entries:
     if raw_hex in seen:
         continue
     seen.add(raw_hex)
-    # Psiphon expects hex-encoded lines (see tunnel-core README server-entry.dat).
     hex_line = raw_hex.decode("ascii")
     if hex_line.startswith("3020302030203020"):
         lines.append(hex_line)
@@ -70,27 +139,21 @@ for raw_hex in hex_entries:
 if not lines:
     raise SystemExit("No embedded server entries found in APK dex.")
 
-compartment_id = ""
-# Prefer known Shiro build marker near CONDUIT / compartment strings in dex.
-known_marker = b"DpXzloJk1Hw6aSzmKKky0xcahsEHubch81Mi6K0XMlU"
-if known_marker in dex:
-    compartment_id = known_marker.decode("ascii")
-else:
-    for raw in re.findall(rb"[A-Za-z0-9+/]{43}=?", dex):
-        try:
-            padded = raw if raw.endswith(b"=") else raw + b"=="
-            if len(base64.b64decode(padded)) != 32:
-                continue
-            text = raw.decode("ascii")
-            if not text[0].isalnum():
-                continue
-            compartment_id = text.rstrip("=")
-            break
-        except Exception:
-            pass
+entry_sig = pick_after("ServerEntrySignaturePublicKey", is_b64_32b)
+exchange_key = pick_after("ExchangeObfuscationKey", is_b64_32b)
+remote_list_sig = pick_after("RemoteServerListSignaturePublicKey", is_rsa_pub)
+compartment_id = pick_near(
+    "InproxyClientPersonalCompartmentID",
+    lambda s: is_b64_32b(s) and s not in (entry_sig, exchange_key),
+)
+
+remote_urls_raw = pick_after("RemoteServerListURLs", lambda s: s.startswith("[") and '"URL"' in s)
+obf_roots_raw = pick_after("ObfuscatedServerListRootURLs", lambda s: s.startswith("[") and '"URL"' in s)
+remote_urls = json.loads(remote_urls_raw) if remote_urls_raw else []
+obf_roots = json.loads(obf_roots_raw) if obf_roots_raw else []
 
 config = {
-    "ClientVersion": "1",
+    "ClientVersion": client_version,
     "PropagationChannelId": propagation_id,
     "SponsorId": sponsor_id,
 }
@@ -104,58 +167,7 @@ remote_urls_path = Path(os.environ["ROOT"]) / "Tooling/psiphon/remote-server-lis
 config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 entries_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-# Distributor keys embedded in release APK dex (Shiro EmbeddedValues parity).
-known_entry_sig = b"sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA="
-entry_sig = known_entry_sig.decode() if known_entry_sig in dex else ""
-if not entry_sig:
-    for raw in re.findall(rb"[A-Za-z0-9+/]{43}=", dex):
-        text = raw.decode()
-        if text.startswith("sHu") or text.startswith("MIIC"):
-            entry_sig = text
-            break
-
-remote_list_sig = ""
-for candidate in (
-    b"szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM=",
-    b"HBkdgxkioPJ47j8nXxydXPBKXcnCruQ4ICEmrsECAQM=",
-):
-    if candidate in dex:
-        remote_list_sig = candidate.decode()
-        break
-
-exchange_key = ""
-for candidate in (b"HBkdgxkioPJ47j8nXxydXPBKXcnCruQ4ICEmrsECAQM=",):
-    if candidate in dex and candidate.decode() != remote_list_sig:
-        exchange_key = candidate.decode()
-
-s3_roots = [
-    "https://s3.amazonaws.com/psiphon/web/yttm-zeis-pjjd/",
-    "https://s3.amazonaws.com/psiphon/web/h861-azv0-6p98/",
-    "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/",
-]
-remote_urls = []
-for root in s3_roots:
-    for suffix in ("server_list_compressed", "server_list"):
-        url = root + suffix
-        remote_urls.append(
-            {
-                "URL": base64.b64encode(url.encode()).decode(),
-                "OnlyAfterAttempts": 0,
-                "SkipVerify": False,
-            }
-        )
-obf_roots = []
-for root in s3_roots:
-    url = root + "osl"
-    obf_roots.append(
-        {
-            "URL": base64.b64encode(url.encode()).decode(),
-            "OnlyAfterAttempts": 0,
-            "SkipVerify": False,
-        }
-    )
-
-local_config = {"ClientVersion": "453"}
+local_config: dict[str, object] = {"ClientVersion": client_version}
 if entry_sig:
     local_config["ServerEntrySignaturePublicKey"] = entry_sig
 if exchange_key:
@@ -170,15 +182,19 @@ if obf_roots:
 if local_config.get("ServerEntrySignaturePublicKey"):
     local_config_path.write_text(json.dumps(local_config, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {local_config_path}")
+    print(f"  ClientVersion={client_version}")
     print(f"  ServerEntrySignaturePublicKey={'yes' if entry_sig else 'no'}")
+    print(f"  ExchangeObfuscationKey={'yes' if exchange_key else 'no'}")
     print(f"  RemoteServerListURLs={len(remote_urls)}")
-    print(f"  RemoteServerListSignaturePublicKey={'yes' if remote_list_sig else 'no'}")
+    print(f"  ObfuscatedServerListRootURLs={len(obf_roots)}")
+    print(f"  RemoteServerListSignaturePublicKey={'yes (' + str(len(remote_list_sig)) + ' chars)' if remote_list_sig else 'no'}")
 else:
     print("WARN: Could not extract ServerEntrySignaturePublicKey — run merge-shiro-distributor-keys.sh with CI secrets")
 
-remote_urls_path.parent.mkdir(parents=True, exist_ok=True)
-remote_urls_path.write_text(json.dumps(remote_urls, indent=2) + "\n", encoding="utf-8")
-print(f"Wrote {remote_urls_path} ({len(remote_urls)} URLs)")
+if remote_urls:
+    remote_urls_path.parent.mkdir(parents=True, exist_ok=True)
+    remote_urls_path.write_text(json.dumps(remote_urls, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {remote_urls_path} ({len(remote_urls)} URLs)")
 
 print(f"Wrote {config_path}")
 print(f"  PropagationChannelId={propagation_id}")

@@ -244,9 +244,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 if !proxyOnly {
                     let secureDnsSettings = SharedSettingsStore.shared.tunnelEffectiveAppSettings
                     SecureDNSConfiguration.logStartupStatus(secureDnsSettings)
-                    // Always install the callback so AAAA suppression still works when DoH is off;
-                    // inactive mode returns false for normal queries and uses Psiphon transparent DNS.
-                    bridge?.setDNSHandler { [weak self] packet, protocolNumber in
+                    AdBlockerEngine.shared.startSession(settings: secureDnsSettings)
+                    // Always install the callback so Ad Blocker and AAAA suppression still work
+                    // when DoH is off; inactive mode returns false for normal queries and uses
+                    // Psiphon transparent DNS.
+                    bridge?.setDNSHandler { [weak self, weak bridge] packet, protocolNumber in
                         guard let self else { return true }
                         let dnsEndpoints = self.engine?.localProxyEndpoints
                         return TunnelDnsForwarder.handleIfDnsQuery(
@@ -255,7 +257,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             packetFlow: self.packetFlow,
                             socksHost: dnsEndpoints?.host ?? "127.0.0.1",
                             socksPort: dnsEndpoints?.socksPort ?? 0,
-                            packetEngineCapabilities: packetEngineCapabilities
+                            packetEngineCapabilities: packetEngineCapabilities,
+                            fallbackToTunnel: { [weak bridge] in
+                                bridge?.reinjectPacket(packet)
+                            }
                         )
                     }
                     bridge?.start()
@@ -723,6 +728,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let text = result.ok ? "ok:\(result.detail)" : "fail:\(result.detail)"
                 completionHandler?(text.data(using: .utf8))
             }
+        case "ad-blocker:reload":
+            AdBlockerEngine.shared.reload()
+            SecureDNSResolver.clearCache()
+            completionHandler?("ok".data(using: .utf8))
         default:
             completionHandler?(nil)
         }
@@ -972,13 +981,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             )
         }
 
-        let neRoutes = filtered.filtered.map { NEIPv4Route(destinationAddress: $0.address, subnetMask: $0.mask) }
+        let aggregated = BypassRoutes.aggregate(filtered.filtered)
+        let neRoutes = aggregated.map { NEIPv4Route(destinationAddress: $0.address, subnetMask: $0.mask) }
         store.bypassRoutesAppliedCount = neRoutes.count
         SharedLogger.shared.log(
             .bypassIranRoutesApplied,
-            detail: "count=\(neRoutes.count) iran=\(iranLines.count) custom=\(customRoutes.count) domains=\(domainMap.count) messaging_compat=\(messagingCompat)"
+            detail: "count=\(neRoutes.count) raw=\(filtered.filtered.count) iran=\(iranLines.count) custom=\(customRoutes.count) domains=\(domainMap.count) messaging_compat=\(messagingCompat)"
         )
-        return (neRoutes, filtered.filtered)
+        return (neRoutes, aggregated)
     }
 
     /// Minimal tunnel settings for Proxy Only — extension stays alive; no routes, DNS, or system proxy.
